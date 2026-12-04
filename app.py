@@ -1,3 +1,7 @@
+import base64
+from datetime import datetime
+import hashlib
+import html
 import io
 import json
 import os
@@ -94,6 +98,29 @@ I18N = {
         "weather_hdr": "🌦️ Field Microclimate Spread Risk",
         "temp_lbl": "Field Temp (°C)",
         "hum_lbl": "Relative Humidity (%)",
+        "report_btn": "📄 Generate Report",
+        "report_hdr": "📋 Diagnostic Analysis Report",
+        "report_ready": "Diagnostic report generated for this leaf analysis.",
+        "report_tip": "Tip: Open the HTML report in any browser and use Print → Save as PDF for a printable copy.",
+        "report_preview_lbl": "Preview Full Report Summary",
+        "dl_html_report": "⬇️ Download Visual HTML Report",
+        "dl_md_report": "⬇️ Download Markdown Report",
+        "dl_json_report": "⬇️ Download JSON Report",
+        "report_title": "LeafCare Edge AI — Plant Disease Diagnostic Report",
+        "report_meta_lbl": "Sample & Model Metadata",
+        "report_diag_lbl": "Diagnosis Summary",
+        "report_qual_lbl": "Input Quality & Foliage Gate",
+        "report_vis_lbl": "Visual Inspection Gallery",
+        "report_top5_lbl": "Top-5 Model Predictions",
+        "report_plan_lbl": "Disease Description & Crop Recovery Plan",
+        "report_gen_at": "Generated At",
+        "report_file_lbl": "Sample Image",
+        "report_res_lbl": "Resolution",
+        "report_thr_lbl": "Confidence Threshold",
+        "report_margin_lbl": "Top-2 Margin",
+        "report_status_lbl": "Diagnostic Status",
+        "report_reliability_ok": "Passed quality & foliage checks",
+        "report_reliability_warn": "Flagged as uncertain / low-foliage / below threshold",
         "desc_hdr": "2. Disease Description & How to Improve Crop Health",
         "what_happening": "What could be happening on the leaf:",
         "improve_steps": "How to improve & treat the plant:",
@@ -170,6 +197,29 @@ I18N = {
         "weather_hdr": "🌦️ मौसम के अनुसार रोग फैलने का जोखिम",
         "temp_lbl": "खेत का तापमान (°C)",
         "hum_lbl": "नमी / आर्द्रता (%)",
+        "report_btn": "📄 रिपोर्ट तैयार करें (Generate Report)",
+        "report_hdr": "📋 पत्ती जाँच एवं निदान रिपोर्ट",
+        "report_ready": "इस पत्ती के विश्लेषण की पूरी रिपोर्ट तैयार हो गई है।",
+        "report_tip": "सुझाव: HTML रिपोर्ट को किसी भी ब्राउज़र में खोलकर Print → Save as PDF से PDF के रूप में सहेजें।",
+        "report_preview_lbl": "पूरी रिपोर्ट का सारांश देखें",
+        "dl_html_report": "⬇️ विज़ुअल HTML रिपोर्ट डाउनलोड करें",
+        "dl_md_report": "⬇️ Markdown रिपोर्ट डाउनलोड करें",
+        "dl_json_report": "⬇️ JSON रिपोर्ट डाउनलोड करें",
+        "report_title": "LeafCare Edge AI — पौधा रोग निदान रिपोर्ट",
+        "report_meta_lbl": "नमूना एवं मॉडल विवरण",
+        "report_diag_lbl": "निदान सारांश",
+        "report_qual_lbl": "फ़ोटो गुणवत्ता व पत्ती जाँच",
+        "report_vis_lbl": "विज़ुअल जाँच छवियाँ",
+        "report_top5_lbl": "शीर्ष-5 मॉडल अनुमान",
+        "report_plan_lbl": "रोग विवरण एवं फ़सल सुधार योजना",
+        "report_gen_at": "रिपोर्ट समय",
+        "report_file_lbl": "फ़ोटो फ़ाइल",
+        "report_res_lbl": "आकार (Resolution)",
+        "report_thr_lbl": "विश्वास सीमा (Threshold)",
+        "report_margin_lbl": "शीर्ष-2 अंतर (Margin)",
+        "report_status_lbl": "जाँच स्थिति",
+        "report_reliability_ok": "गुणवत्ता और पत्ती जाँच सामान्य",
+        "report_reliability_warn": "संदिग्ध / कम हरा भाग / कम विश्वास चेतावनी",
         "desc_hdr": "2. रोग का विवरण और फ़सल सुधारने के उपाय",
         "what_happening": "पत्ती पर क्या हो सकता है:",
         "improve_steps": "पौधे को ठीक और बेहतर बनाने के कदम:",
@@ -430,6 +480,13 @@ st.markdown(
         border-radius: 16px;
         padding: 20px 24px;
         margin: 14px 0;
+    }
+    .report-preview-card {
+        background: #10231a;
+        border: 1.5px solid #38bdf8;
+        border-radius: 16px;
+        padding: 18px 22px;
+        margin: 12px 0 18px 0;
     }
     .site-foot {
         text-align: center;
@@ -707,6 +764,314 @@ def compute_weather_risk(temp_c: int, humidity: int, condition: str, lang_code: 
     )
 
 
+def compute_image_uid(image: Image.Image, title: str, res: dict) -> str:
+    thumb = image.convert("RGB").resize((64, 64), Image.Resampling.BILINEAR)
+    digest = hashlib.md5(thumb.tobytes()).hexdigest()[:10]
+    return f"{title}_{image.size[0]}x{image.size[1]}_{digest}_{res['crop']}_{res['condition']}"
+
+
+def image_to_base64_png(image: Image.Image, max_dim: int = 360) -> str:
+    copy_img = image.convert("RGB")
+    copy_img.thumbnail((max_dim, max_dim), Image.Resampling.BILINEAR)
+    buf = io.BytesIO()
+    copy_img.save(buf, format="PNG")
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def build_analysis_report_payload(
+    *,
+    image: Image.Image,
+    img_title: str,
+    res: dict,
+    diag_chk: dict,
+    kb: dict,
+    brightness: float,
+    sharpness: float,
+    green_pct: float,
+    conf_thr: int,
+    f_temp: int,
+    f_hum: int,
+    risk_title: str,
+    risk_desc: str,
+    classes: list,
+    lang: str,
+    L: dict,
+    generated_at: str,
+) -> dict:
+    healthy = "healthy" in res["condition"].lower()
+    if diag_chk["is_suspect"]:
+        status_tag = L["suspect_tag"]
+        status_kind = "suspect"
+    elif healthy:
+        status_tag = L["healthy_tag"]
+        status_kind = "healthy"
+    else:
+        status_tag = L["disease_tag"]
+        status_kind = "disease"
+
+    top5 = []
+    for idx in res["top5"]:
+        lbl = classes[idx] if idx < len(classes) else f"Class {idx}"
+        c_n, d_n = split_label(lbl)
+        top5.append(
+            {
+                "class_name": f"{c_n}: {d_n}",
+                "probability_pct": round(float(res["probs"][idx]) * 100.0, 2),
+            }
+        )
+
+    return {
+        "report_title": L["report_title"],
+        "generated_at": generated_at,
+        "language": lang,
+        "sample": {
+            "filename": img_title or "leaf_sample.png",
+            "width_px": int(image.size[0]),
+            "height_px": int(image.size[1]),
+            "model": "plant_disease_edge.onnx (INT8 MobileNetV2 ONNX)",
+            "confidence_threshold_pct": int(conf_thr),
+        },
+        "diagnosis": {
+            "status_kind": status_kind,
+            "status_tag": status_tag,
+            "crop": res["crop"],
+            "condition": res["condition"],
+            "severity": kb["severity"],
+            "causal_agent": kb["pathogen"],
+            "confidence_pct": round(float(res["conf"]), 2),
+            "top2_margin_pct": round(float(diag_chk["margin"]), 2),
+            "latency_ms": round(float(res["lat_ms"]), 2),
+            "throughput_fps": round(1000.0 / max(float(res["lat_ms"]), 0.1), 1),
+            "is_suspect": bool(diag_chk["is_suspect"]),
+            "reliability_note": L["report_reliability_warn"] if diag_chk["is_suspect"] else L["report_reliability_ok"],
+        },
+        "image_quality": {
+            "brightness_255": round(float(brightness), 1),
+            "sharpness_laplacian_var": round(float(sharpness), 1),
+            "foliage_share_pct": round(float(green_pct), 1),
+            "extended_foliage_pct": round(float(diag_chk["green_ratio"]), 1),
+        },
+        "microclimate_risk": {
+            "temperature_c": int(f_temp),
+            "humidity_pct": int(f_hum),
+            "risk_level": risk_title,
+            "advisory": risk_desc,
+        },
+        "top5_predictions": top5,
+        "guidance": {
+            "summary": kb["summary"],
+            "treatment_actions": list(kb["actions"]),
+            "monitoring_checklist": list(kb["monitor"]),
+            "prevention": kb["prevention"],
+            "agronomist_note": kb["agro"],
+        },
+    }
+
+
+def render_report_html(payload: dict, image: Image.Image, L: dict) -> str:
+    esc = html.escape
+    diag = payload["diagnosis"]
+    samp = payload["sample"]
+    qual = payload["image_quality"]
+    mic = payload["microclimate_risk"]
+    guid = payload["guidance"]
+
+    banner_colors = {
+        "healthy": ("#ecfdf5", "#059669", "#065f46"),
+        "disease": ("#fef2f2", "#dc2626", "#991b1b"),
+        "suspect": ("#fffbeb", "#d97706", "#92400e"),
+    }
+    bg_c, br_c, fg_c = banner_colors.get(diag["status_kind"], banner_colors["suspect"])
+
+    orig_b64 = image_to_base64_png(image)
+    lesion_b64 = image_to_base64_png(make_lesion_overlay(image))
+    saliency_b64 = image_to_base64_png(make_saliency_heatmap(image))
+
+    top5_rows = "".join(
+        f"""
+        <tr>
+            <td>{esc(row["class_name"])}</td>
+            <td style="width:140px;">
+                <div class="bar-wrap"><div class="bar-fill" style="width:{min(max(row["probability_pct"], 0.0), 100.0):.1f}%;"></div></div>
+            </td>
+            <td style="text-align:right;font-weight:700;">{row["probability_pct"]:.2f}%</td>
+        </tr>
+        """
+        for row in payload["top5_predictions"]
+    )
+    actions_li = "".join(f"<li>{esc(a)}</li>" for a in guid["treatment_actions"])
+    monitor_li = "".join(f"<li>{esc(m)}</li>" for m in guid["monitoring_checklist"])
+
+    return f"""<!DOCTYPE html>
+<html lang="{esc(payload['language'])}">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>{esc(payload["report_title"])} - {esc(samp["filename"])}</title>
+<style>
+  body {{ font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; color: #0f172a; background: #f8fafc; margin: 0; padding: 28px; line-height: 1.5; }}
+  .wrap {{ max-width: 920px; margin: 0 auto; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 16px; padding: 32px 36px; box-shadow: 0 8px 24px rgba(15,23,42,0.06); }}
+  .hdr {{ border-bottom: 2px solid #e2e8f0; padding-bottom: 16px; margin-bottom: 22px; display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }}
+  .hdr h1 {{ margin: 0; font-size: 24px; color: #064e3b; }}
+  .hdr .sub {{ color: #475569; font-size: 13px; margin-top: 4px; }}
+  .banner {{ background: {bg_c}; border: 2px solid {br_c}; color: {fg_c}; border-radius: 12px; padding: 18px 22px; margin-bottom: 22px; }}
+  .banner .tag {{ font-size: 12px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; }}
+  .banner .title {{ font-size: 24px; font-weight: 800; margin: 4px 0 6px 0; color: #0f172a; }}
+  .grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; margin-bottom: 22px; }}
+  .kpi {{ background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px 14px; }}
+  .kpi .lbl {{ font-size: 12px; color: #64748b; font-weight: 600; }}
+  .kpi .val {{ font-size: 18px; font-weight: 800; color: #0f172a; margin-top: 2px; }}
+  h2 {{ font-size: 17px; color: #064e3b; border-left: 4px solid #10b981; padding-left: 10px; margin: 24px 0 12px 0; }}
+  .imgs {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 18px; }}
+  .img-card {{ border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px; text-align: center; background: #f8fafc; }}
+  .img-card img {{ width: 100%; max-height: 220px; object-fit: contain; border-radius: 6px; }}
+  .img-card .cap {{ font-size: 12px; font-weight: 700; color: #334155; margin-top: 6px; }}
+  table {{ width: 100%; border-collapse: collapse; margin-bottom: 16px; }}
+  th, td {{ padding: 9px 10px; border-bottom: 1px solid #e2e8f0; font-size: 14px; text-align: left; }}
+  th {{ background: #f1f5f9; color: #334155; font-weight: 700; }}
+  .bar-wrap {{ background: #e2e8f0; border-radius: 999px; height: 10px; overflow: hidden; }}
+  .bar-fill {{ background: #0284c7; height: 100%; }}
+  .box {{ background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px 18px; margin-bottom: 14px; }}
+  ul, ol {{ margin: 6px 0 12px 20px; }}
+  .foot {{ margin-top: 26px; padding-top: 14px; border-top: 1px solid #e2e8f0; font-size: 12px; color: #64748b; text-align: center; }}
+  @media print {{ body {{ background: #fff; padding: 0; }} .wrap {{ border: none; box-shadow: none; padding: 12px; }} }}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <div>
+      <h1>🌿 {esc(payload["report_title"])}</h1>
+      <div class="sub">{esc(L["report_gen_at"])}: {esc(payload["generated_at"])} &nbsp;|&nbsp; {esc(L["report_file_lbl"])}: {esc(samp["filename"])} ({samp["width_px"]}×{samp["height_px"]} px)</div>
+      <div class="sub">Model: {esc(samp["model"])} &nbsp;|&nbsp; {esc(L["report_thr_lbl"])}: {samp["confidence_threshold_pct"]}%</div>
+    </div>
+  </div>
+
+  <div class="banner">
+    <div class="tag">{esc(diag["status_tag"])}</div>
+    <div class="title">{esc(diag["crop"])} — {esc(diag["condition"])}</div>
+    <div><strong>{esc(L["sev_lbl"])}:</strong> {esc(diag["severity"])} &nbsp;•&nbsp; <strong>{esc(L["path_lbl"])}:</strong> {esc(diag["causal_agent"])}</div>
+    <div style="margin-top:6px;font-size:13px;"><strong>{esc(L["report_status_lbl"])}:</strong> {esc(diag["reliability_note"])}</div>
+  </div>
+
+  <div class="grid">
+    <div class="kpi"><div class="lbl">{esc(L["m_crop"])}</div><div class="val">{esc(diag["crop"])}</div></div>
+    <div class="kpi"><div class="lbl">{esc(L["m_conf"])}</div><div class="val">{diag["confidence_pct"]:.2f}%</div></div>
+    <div class="kpi"><div class="lbl">{esc(L["report_margin_lbl"])}</div><div class="val">{diag["top2_margin_pct"]:.2f}%</div></div>
+    <div class="kpi"><div class="lbl">{esc(L["m_lat"])} / {esc(L["m_fps"])}</div><div class="val">{diag["latency_ms"]:.1f} ms ({diag["throughput_fps"]:.0f} FPS)</div></div>
+  </div>
+
+  <h2>{esc(L["report_qual_lbl"])}</h2>
+  <div class="grid">
+    <div class="kpi"><div class="lbl">{esc(L["bright_lbl"])}</div><div class="val">{qual["brightness_255"]:.0f} / 255</div></div>
+    <div class="kpi"><div class="lbl">{esc(L["sharp_lbl"])}</div><div class="val">{qual["sharpness_laplacian_var"]:.1f}</div></div>
+    <div class="kpi"><div class="lbl">{esc(L["green_lbl"])}</div><div class="val">{qual["foliage_share_pct"]:.1f}%</div></div>
+  </div>
+
+  <h2>{esc(L["report_vis_lbl"])}</h2>
+  <div class="imgs">
+    <div class="img-card"><img src="data:image/png;base64,{orig_b64}" alt="Original Leaf" /><div class="cap">{esc(L["view_orig"])}</div></div>
+    <div class="img-card"><img src="data:image/png;base64,{lesion_b64}" alt="Lesion Mask" /><div class="cap">{esc(L["view_lesion"])}</div></div>
+    <div class="img-card"><img src="data:image/png;base64,{saliency_b64}" alt="Saliency Heatmap" /><div class="cap">{esc(L["view_saliency"])}</div></div>
+  </div>
+
+  <h2>{esc(L["weather_hdr"])}</h2>
+  <div class="box">
+    <div><strong>{esc(L["temp_lbl"])}:</strong> {mic["temperature_c"]} °C &nbsp;•&nbsp; <strong>{esc(L["hum_lbl"])}:</strong> {mic["humidity_pct"]}%</div>
+    <div style="margin-top:6px;"><strong>{esc(mic["risk_level"])}</strong> — {esc(mic["advisory"])}</div>
+  </div>
+
+  <h2>{esc(L["report_top5_lbl"])}</h2>
+  <table>
+    <thead><tr><th>Class</th><th>Distribution</th><th style="text-align:right;">Probability</th></tr></thead>
+    <tbody>{top5_rows}</tbody>
+  </table>
+
+  <h2>{esc(L["report_plan_lbl"])}</h2>
+  <div class="box">
+    <p><strong>{esc(L["what_happening"])}</strong> {esc(guid["summary"])}</p>
+    <p><strong>{esc(L["improve_steps"])}</strong></p>
+    <ol>{actions_li}</ol>
+    <p><strong>{esc(L["monitor_steps"])}</strong></p>
+    <ul>{monitor_li}</ul>
+    <p><strong>{esc(L["prev_lbl"])}</strong> {esc(guid["prevention"])}</p>
+    <p style="color:#475569;font-size:13px;"><strong>{esc(L["agro_lbl"])}</strong> {esc(guid["agronomist_note"])}</p>
+  </div>
+
+  <div class="foot">{esc(L["footer"])}</div>
+</div>
+</body>
+</html>"""
+
+
+def render_report_markdown(payload: dict, L: dict) -> str:
+    diag = payload["diagnosis"]
+    samp = payload["sample"]
+    qual = payload["image_quality"]
+    mic = payload["microclimate_risk"]
+    guid = payload["guidance"]
+
+    lines = [
+        f"# {payload['report_title']}",
+        "",
+        f"## {L['report_meta_lbl']}",
+        f"- **{L['report_gen_at']}:** {payload['generated_at']}",
+        f"- **{L['report_file_lbl']}:** `{samp['filename']}` ({samp['width_px']}×{samp['height_px']} px)",
+        f"- **Model:** {samp['model']}",
+        f"- **{L['report_thr_lbl']}:** {samp['confidence_threshold_pct']}%",
+        "",
+        f"## {L['report_diag_lbl']}",
+        f"- **{L['report_status_lbl']}:** {diag['status_tag']} ({diag['reliability_note']})",
+        f"- **{L['m_crop']}:** {diag['crop']}",
+        f"- **Condition:** {diag['condition']}",
+        f"- **{L['sev_lbl']}:** {diag['severity']}",
+        f"- **{L['path_lbl']}:** {diag['causal_agent']}",
+        f"- **{L['m_conf']}:** {diag['confidence_pct']:.2f}%",
+        f"- **{L['report_margin_lbl']}:** {diag['top2_margin_pct']:.2f}%",
+        f"- **{L['m_lat']} / {L['m_fps']}:** {diag['latency_ms']:.1f} ms ({diag['throughput_fps']:.0f} FPS)",
+        "",
+        f"## {L['report_qual_lbl']}",
+        f"- **{L['bright_lbl']}:** {qual['brightness_255']:.0f}/255",
+        f"- **{L['sharp_lbl']}:** {qual['sharpness_laplacian_var']:.1f}",
+        f"- **{L['green_lbl']}:** {qual['foliage_share_pct']:.1f}%",
+        "",
+        f"## {L['weather_hdr']}",
+        f"- **{L['temp_lbl']}:** {mic['temperature_c']} °C | **{L['hum_lbl']}:** {mic['humidity_pct']}%",
+        f"- **{mic['risk_level']}:** {mic['advisory']}",
+        "",
+        f"## {L['report_top5_lbl']}",
+        "| Class | Probability (%) |",
+        "|---|---:|",
+    ]
+    for row in payload["top5_predictions"]:
+        lines.append(f"| {row['class_name']} | {row['probability_pct']:.2f}% |")
+
+    lines.extend(
+        [
+            "",
+            f"## {L['report_plan_lbl']}",
+            f"**{L['what_happening']}** {guid['summary']}",
+            "",
+            f"**{L['improve_steps']}**",
+        ]
+    )
+    for idx, act in enumerate(guid["treatment_actions"], start=1):
+        lines.append(f"{idx}. {act}")
+    lines.append("")
+    lines.append(f"**{L['monitor_steps']}**")
+    for mon in guid["monitoring_checklist"]:
+        lines.append(f"- {mon}")
+    lines.extend(
+        [
+            "",
+            f"**{L['prev_lbl']}** {guid['prevention']}",
+            "",
+            f"*{L['agro_lbl']} {guid['agronomist_note']}*",
+        ]
+    )
+    return "\n".join(lines)
+
+
 # ==========================================
 # SESSION STATE & LANGUAGE TOGGLE
 # ==========================================
@@ -722,6 +1087,10 @@ if "scan_stats" not in st.session_state:
     st.session_state.scan_stats = {"Healthy": 0, "Diseased": 0, "Suspect": 0}
 if "last_recorded_key" not in st.session_state:
     st.session_state.last_recorded_key = None
+if "report_active_uid" not in st.session_state:
+    st.session_state.report_active_uid = None
+if "report_timestamp" not in st.session_state:
+    st.session_state.report_timestamp = None
 
 lang_choice = st.radio(
     "Language / भाषा Mode",
@@ -772,6 +1141,8 @@ if b5.button(L["reset_btn"], use_container_width=True):
     st.session_state.lat_log = []
     st.session_state.scan_stats = {"Healthy": 0, "Diseased": 0, "Suspect": 0}
     st.session_state.last_recorded_key = None
+    st.session_state.report_active_uid = None
+    st.session_state.report_timestamp = None
 
 conf_thr = st.slider(L["thresh_label"], min_value=25, max_value=95, value=60, step=5)
 
@@ -953,6 +1324,64 @@ with t_single:
                 risk_title, risk_desc = compute_weather_risk(f_temp, f_hum, res["condition"], lang)
                 st.markdown(f"**{risk_title}**")
                 st.caption(risk_desc)
+
+            report_uid = compute_image_uid(img_active, img_title or "leaf_sample", res)
+            if st.button(L["report_btn"], key="btn_generate_report", use_container_width=True):
+                st.session_state.report_active_uid = report_uid
+                st.session_state.report_timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+            if st.session_state.report_active_uid == report_uid:
+                gen_ts = st.session_state.report_timestamp or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                payload = build_analysis_report_payload(
+                    image=img_active,
+                    img_title=img_title or "leaf_sample.png",
+                    res=res,
+                    diag_chk=diag_chk,
+                    kb=kb,
+                    brightness=br,
+                    sharpness=sh,
+                    green_pct=g_pct,
+                    conf_thr=conf_thr,
+                    f_temp=f_temp,
+                    f_hum=f_hum,
+                    risk_title=risk_title,
+                    risk_desc=risk_desc,
+                    classes=classes,
+                    lang=lang,
+                    L=L,
+                    generated_at=gen_ts,
+                )
+                html_report = render_report_html(payload, img_active, L)
+                md_report = render_report_markdown(payload, L)
+                json_report = json.dumps(payload, indent=2, ensure_ascii=False)
+                base_stem = Path(img_title or "leaf_sample").stem.replace(" ", "_")
+
+                st.success(f"{L['report_hdr']} — {L['report_ready']} ({gen_ts})")
+                dl1, dl2, dl3 = st.columns(3)
+                dl1.download_button(
+                    L["dl_html_report"],
+                    data=html_report.encode("utf-8"),
+                    file_name=f"{base_stem}_diagnostic_report.html",
+                    mime="text/html",
+                    use_container_width=True,
+                )
+                dl2.download_button(
+                    L["dl_md_report"],
+                    data=md_report.encode("utf-8"),
+                    file_name=f"{base_stem}_diagnostic_report.md",
+                    mime="text/markdown",
+                    use_container_width=True,
+                )
+                dl3.download_button(
+                    L["dl_json_report"],
+                    data=json_report.encode("utf-8"),
+                    file_name=f"{base_stem}_diagnostic_report.json",
+                    mime="application/json",
+                    use_container_width=True,
+                )
+                st.caption(L["report_tip"])
+                with st.expander(L["report_preview_lbl"], expanded=True):
+                    st.markdown(md_report)
 
             st.subheader(L["desc_hdr"])
             st.markdown(f"**{L['what_happening']}** {kb['summary']}")
