@@ -62,8 +62,6 @@ Streamlit prints a local URL (usually `http://localhost:8501`). Open it in your 
 * `plant_disease/` — Additional copies of model/label assets and visualization images; some filenames in this directory contain spaces.
 * `requirements.txt` — Python dependencies for running the Streamlit app.
 
-## ⚠️ Scope Note
-The repository description mentions 38 crop classes, but the README, checked-in class mapping, and split metadata in this revision describe **15 classes** across pepper, potato, and tomato. The model and `classes.json` must be kept in sync; use the class mapping that ships with the model.
 
 ## 📄 License
 This project is released under the MIT License. See [`LICENSE`](LICENSE).
